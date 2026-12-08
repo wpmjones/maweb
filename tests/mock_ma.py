@@ -20,7 +20,9 @@ TRACKS = [{"item_id": str(i), "provider": "library", "media_type": "track",
 PLAYERS = [
     {"player_id": "media_player.living_room", "name": "Living Room", "available": True, "enabled": True,
      "playback_state": "playing", "volume_level": 30,
+     "elapsed_time": 60.0, "elapsed_time_last_updated": 0,  # set at request time
      "current_media": {"uri": "x", "title": "Blue Train", "artist": "John Coltrane",
+                       "duration": 643,
                        "image_url": "http://ma/imageproxy/abc123?size=512"}},
     {"player_id": "den", "name": "Den", "available": True, "enabled": True,
      "playback_state": "idle", "volume_level": 10},
@@ -33,6 +35,7 @@ PLAYERS = [
 def make_mock(schema: int = 28) -> web.Application:
     app = web.Application()
     app["calls"] = []
+    app["image_requests"] = []
 
     async def ws_handler(request):
         ws = web.WebSocketResponse()
@@ -55,6 +58,8 @@ def make_mock(schema: int = 28) -> web.Application:
             # an unrelated event in between, like the real server sends
             await ws.send_json({"event": "player_updated", "object_id": "den", "data": {}})
             if cmd == "players/all":
+                import time
+                PLAYERS[0]["elapsed_time_last_updated"] = time.time() - 5
                 await ws.send_json({"message_id": mid, "result": PLAYERS})
             elif cmd == "music/albums/library_items":
                 await ws.send_json({"message_id": mid, "result": [ALBUM]})
@@ -90,8 +95,11 @@ def make_mock(schema: int = 28) -> web.Application:
         return ws
 
     async def imageproxy(request):
+        app["image_requests"].append(str(request.rel_url))
         if request.headers.get("Authorization") != f"Bearer {TOKEN}":
             return web.Response(status=401)
+        if request.match_info.get("proxy_id") == "missing":
+            return web.Response(status=404)
         return web.Response(body=b"\x89PNG fake", content_type="image/png")
 
     app.router.add_get("/ws", ws_handler)

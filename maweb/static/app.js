@@ -84,9 +84,26 @@ function renderPlayer() {
     img.src = want;
   } else if (!want) img.removeAttribute("src");
   $("np-toggle").textContent = p.state === "playing" ? "⏸" : "▶";
+  state.progress = np && np.duration && np.elapsed != null
+    ? { elapsed: np.elapsed, duration: np.duration, playing: p.state === "playing", at: Date.now() }
+    : null;
+  renderProgress();
   const vol = $("np-volume");
-  vol.classList.toggle("hidden", p.volume == null);
+  $("np-vol-row").classList.toggle("hidden", p.volume == null);
   if (p.volume != null && document.activeElement !== vol) vol.value = p.volume;
+}
+
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+function renderProgress() {
+  const pr = state.progress;
+  $("np-progress").classList.toggle("hidden", !pr);
+  if (!pr) return;
+  let t = pr.elapsed + (pr.playing ? (Date.now() - pr.at) / 1000 : 0);
+  t = Math.min(Math.max(t, 0), pr.duration);
+  $("np-time").textContent = fmtTime(t);
+  $("np-dur").textContent = fmtTime(pr.duration);
+  $("np-bar").style.width = `${(100 * t) / pr.duration}%`;
 }
 
 async function playerCmd(cmd, body) {
@@ -240,4 +257,5 @@ $("np-volume").onchange = (e) => playerCmd("volume", { level: Number(e.target.va
 showSection(state.section);
 refreshPlayer();
 setInterval(() => { if (!document.hidden) refreshPlayer(); }, 4000);
+setInterval(() => { if (!document.hidden) renderProgress(); }, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshPlayer(); });

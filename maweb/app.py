@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from pathlib import Path
 from typing import Any
 
-from aiohttp import ClientError, web
+from aiohttp import ClientError, ClientTimeout, web
 
 from .ma_client import MAClient, MAError
 
@@ -52,9 +53,10 @@ def image_url(img: dict[str, Any] | None, size: int = 300) -> str | None:
     """URL the browser can load: always via this server, so MA need not be exposed."""
     if not img or not img.get("path"):
         return None
+    url = f"api/image?path={_q(img['path'])}&provider={_q(img.get('provider', ''))}&size={size}"
     if img.get("proxy_id"):
-        return f"api/image?proxy_id={_q(img['proxy_id'])}&size={size}"
-    return f"api/image?path={_q(img['path'])}&provider={_q(img.get('provider', ''))}&size={size}"
+        url += f"&proxy_id={_q(img['proxy_id'])}"
+    return url
 
 
 def _q(value: str) -> str:
@@ -88,6 +90,17 @@ def simplify_item(obj: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _elapsed(p: dict[str, Any], state: str) -> float | None:
+    """Seconds into the current track, brought up to now while it plays."""
+    elapsed = p.get("elapsed_time")
+    if elapsed is None:
+        return None
+    updated = p.get("elapsed_time_last_updated")
+    if state == "playing" and updated:
+        elapsed += max(0.0, time.time() - updated)
+    return round(elapsed, 1)
+
+
 def simplify_player(p: dict[str, Any]) -> dict[str, Any]:
     media = p.get("current_media") or {}
     state = p.get("playback_state") or p.get("state") or "idle"
@@ -110,6 +123,8 @@ def simplify_player(p: dict[str, Any]) -> dict[str, Any]:
             "artist": media.get("artist"),
             "album": media.get("album"),
             "image": image,
+            "duration": media.get("duration"),
+            "elapsed": _elapsed(p, state),
         } if media.get("title") else None,
     }
 
@@ -267,42 +282,59 @@ async def player_command(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
-async def image(request: web.Request) -> web.StreamResponse:
-    """Fetch artwork from MA's image proxy so the phone needs no access to MA itself."""
-    ma = request.app[MA_KEY]
-    q = request.query
-    size = _int(request, "size", 300, 1000)
+def _image_candidates(ma: MAClient, q: Any, size: int) -> list[tuple[str, bool]]:
+    """Ways to fetch one image, best first, as (url, send_token).
+
+    MA versions differ in how their image proxy is addressed, so try them all:
+    the opaque proxy id (newer servers), the path + provider form (older
+    servers, double-encoded like MA's own client, then single-encoded), and
+    for internet images the original URL itself.
+    """
+    from urllib.parse import quote
+    base = ma.http_base
+    out: list[tuple[str, bool]] = []
     if q.get("url"):
         url = q["url"]
-        if not url.startswith(ma.http_base + "/imageproxy"):
+        if not url.startswith(base + "/imageproxy"):
             raise web.HTTPBadRequest(text="Only Music Assistant images are proxied")
-        params = None
-    elif q.get("proxy_id"):
-        url = f"{ma.http_base}/imageproxy/{_q(q['proxy_id'])}"
-        params = {"size": size}
-    elif q.get("path"):
-        path = q["path"]
-        if path.startswith(("http://", "https://")) and not q.get("provider"):
-            raise web.HTTPBadRequest(text="provider is required")
-        url = f"{ma.http_base}/imageproxy"
-        # MA expects the path double-encoded, like its own client does.
-        from urllib.parse import quote
-        url += f"?path={quote(quote(path))}&provider={_q(q.get('provider', ''))}&size={size}"
-        params = None
-    else:
+        out.append((url, True))
+    if q.get("proxy_id"):
+        # MA 2.10 answers 404 here unless fmt is given (its own URLs use fmt=jpg).
+        pid = quote(q["proxy_id"], safe="")
+        out.append((f"{base}/imageproxy/{pid}?size={size}&fmt=jpg", True))
+        out.append((f"{base}/imageproxy/{pid}?size={size}", True))
+    path = q.get("path")
+    if path:
+        provider = quote(q.get("provider", ""), safe="")
+        for encoded in (quote(quote(path)), quote(path, safe="")):
+            out.append((f"{base}/imageproxy?path={encoded}&provider={provider}&size={size}", True))
+        if path.startswith(("http://", "https://")):
+            out.append((path, False))
+    if not out:
         raise web.HTTPBadRequest(text="Missing image reference")
-    try:
-        async with ma.session.get(url, params=params, headers=ma.auth_headers()) as resp:
-            if resp.status != 200:
-                raise web.HTTPNotFound()
-            body = await resp.read()
-            return web.Response(
-                body=body,
-                content_type=resp.content_type or "image/jpeg",
-                headers={"Cache-Control": "public, max-age=604800"},
-            )
-    except ClientError as err:
-        raise web.HTTPBadGateway(text=str(err)) from err
+    return out
+
+
+async def image(request: web.Request) -> web.StreamResponse:
+    """Fetch artwork through this server, so the phone needs no access to MA itself."""
+    from yarl import URL
+    ma = request.app[MA_KEY]
+    size = _int(request, "size", 300, 1000)
+    tried = []
+    for url, send_token in _image_candidates(ma, request.query, size):
+        headers = ma.auth_headers() if send_token else {}
+        try:
+            async with ma.session.get(URL(url, encoded=True), headers=headers,
+                                      timeout=ClientTimeout(total=10)) as resp:
+                ctype = resp.content_type or ""
+                if resp.status == 200 and ctype.startswith("image/"):
+                    return web.Response(body=await resp.read(), content_type=ctype,
+                                        headers={"Cache-Control": "public, max-age=604800"})
+                tried.append(f"{resp.status} {ctype}")
+        except (ClientError, TimeoutError) as err:
+            tried.append(type(err).__name__)
+    LOGGER.warning("No image for %s (tried: %s)", dict(request.query), ", ".join(tried))
+    raise web.HTTPNotFound()
 
 
 async def status(request: web.Request) -> web.Response:
