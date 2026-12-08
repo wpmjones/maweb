@@ -186,8 +186,9 @@ async def get_children(request: web.Request) -> web.Response:
         )
         return web.json_response({"tracks": [simplify_item(t) for t in tracks or []]})
     if media_type == "artist":
-        albums = await ma.command("music/artists/artist_albums", **ident, in_library_only=True)
-        tracks = await ma.command("music/artists/artist_tracks", **ident, in_library_only=True)
+        in_library = provider == "library"
+        albums = await ma.command("music/artists/artist_albums", **ident, in_library_only=in_library)
+        tracks = await ma.command("music/artists/artist_tracks", **ident, in_library_only=in_library)
         return web.json_response({
             "albums": [simplify_item(a) for a in albums or []],
             "tracks": [simplify_item(t) for t in (tracks or [])[:100]],
@@ -213,7 +214,8 @@ async def search(request: web.Request) -> web.Response:
         search_query=query,
         media_types=["artist", "album", "track", "playlist"],
         limit=_int(request, "limit", 12, 50),
-        library_only=request.query.get("library_only", "true") != "false",
+        # Guests should find anything, so streaming services are searched too.
+        library_only=request.query.get("library_only", "false") == "true",
     )
     out = {}
     for key in ("artists", "albums", "tracks", "playlists"):
