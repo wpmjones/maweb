@@ -1,0 +1,96 @@
+"""A tiny fake Music Assistant server for tests and for trying the UI without MA."""
+
+from aiohttp import web
+
+TOKEN = "test-token"
+
+ALBUM = {"item_id": "1", "provider": "library", "media_type": "album", "uri": "library://album/1",
+         "name": "Blue Train", "year": 1957, "artists": [{"name": "John Coltrane"}],
+         "image": {"type": "thumb", "path": "/music/cover.jpg", "provider": "filesystem",
+                   "proxy_id": "abc123"}}
+ARTIST = {"item_id": "7", "provider": "library", "media_type": "artist",
+          "uri": "library://artist/7", "name": "John Coltrane",
+          "metadata": {"images": [{"type": "thumb", "path": "http://x/a.jpg", "provider": "x"}]}}
+TRACKS = [{"item_id": str(i), "provider": "library", "media_type": "track",
+           "uri": f"library://track/{i}", "name": n, "duration": 400,
+           "artists": [{"name": "John Coltrane"}], "album": {"name": "Blue Train"}}
+          for i, n in enumerate(["Blue Train", "Moment's Notice", "Locomotion"], start=10)]
+PLAYERS = [
+    {"player_id": "kitchen", "name": "Kitchen", "available": True, "enabled": True,
+     "playback_state": "playing", "volume_level": 30,
+     "current_media": {"uri": "x", "title": "Blue Train", "artist": "John Coltrane",
+                       "image_url": "http://ma/imageproxy/abc123?size=512"}},
+    {"player_id": "den", "name": "Den", "available": True, "enabled": True,
+     "playback_state": "idle", "volume_level": 10},
+    {"player_id": "hidden", "name": "Hidden", "available": True, "enabled": True,
+     "hide_in_ui": True},
+    {"player_id": "gone", "name": "Gone", "available": False, "enabled": True},
+]
+
+
+def make_mock(schema: int = 28) -> web.Application:
+    app = web.Application()
+    app["calls"] = []
+
+    async def ws_handler(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"server_id": "mock", "server_version": "2.7.0",
+                            "schema_version": schema, "min_supported_schema_version": 24})
+        authed = schema < 28
+        async for msg in ws:
+            data = msg.json()
+            mid, cmd, args = data["message_id"], data["command"], data.get("args") or {}
+            app["calls"].append((cmd, args))
+            if cmd == "auth":
+                authed = args.get("token") == TOKEN
+                await ws.send_json({"message_id": mid, "result": authed} if authed else
+                                   {"message_id": mid, "error_code": 20, "details": "bad token"})
+                continue
+            if not authed:
+                await ws.send_json({"message_id": mid, "error_code": 20, "details": "auth"})
+                continue
+            # an unrelated event in between, like the real server sends
+            await ws.send_json({"event": "player_updated", "object_id": "den", "data": {}})
+            if cmd == "players/all":
+                await ws.send_json({"message_id": mid, "result": PLAYERS})
+            elif cmd == "music/albums/library_items":
+                await ws.send_json({"message_id": mid, "result": [ALBUM]})
+            elif cmd == "music/artists/library_items":
+                await ws.send_json({"message_id": mid, "result": [ARTIST]})
+            elif cmd == "music/tracks/library_items":
+                # chunked (partial) reply, like the real server for big lists
+                await ws.send_json({"message_id": mid, "result": TRACKS[:2], "partial": True})
+                await ws.send_json({"message_id": mid, "result": TRACKS[2:]})
+            elif cmd in ("music/playlists/library_items", "music/radios/library_items"):
+                await ws.send_json({"message_id": mid, "result": []})
+            elif cmd == "music/albums/album_tracks":
+                await ws.send_json({"message_id": mid, "result": TRACKS})
+            elif cmd == "music/artists/artist_albums":
+                await ws.send_json({"message_id": mid, "result": [ALBUM]})
+            elif cmd == "music/artists/artist_tracks":
+                await ws.send_json({"message_id": mid, "result": TRACKS})
+            elif cmd == "music/search":
+                await ws.send_json({"message_id": mid, "result": {
+                    "artists": [ARTIST], "albums": [ALBUM], "tracks": TRACKS,
+                    "playlists": [], "radio": []}})
+            elif cmd.startswith("players/cmd/") or cmd == "player_queues/play_media":
+                await ws.send_json({"message_id": mid, "result": None})
+            else:
+                await ws.send_json({"message_id": mid, "error_code": 1,
+                                    "details": f"unknown command {cmd}"})
+        return ws
+
+    async def imageproxy(request):
+        if request.headers.get("Authorization") != f"Bearer {TOKEN}":
+            return web.Response(status=401)
+        return web.Response(body=b"\x89PNG fake", content_type="image/png")
+
+    app.router.add_get("/ws", ws_handler)
+    app.router.add_get("/imageproxy/{proxy_id}", imageproxy)
+    app.router.add_get("/imageproxy", imageproxy)
+    return app
+
+
+if __name__ == "__main__":
+    web.run_app(make_mock(), port=8095)

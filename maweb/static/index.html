@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Music">
+  <meta name="theme-color" content="#111318">
+  <title>Music</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="static/icon-180.png">
+  <link rel="icon" href="static/icon-192.png">
+  <link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+  <header class="top">
+    <button id="player-button" class="player-button" aria-haspopup="dialog">
+      <span class="pb-text">
+        <span class="label">Playing on</span>
+        <span id="player-name" class="name">Choose a speaker</span>
+      </span>
+      <span class="chev" aria-hidden="true">▾</span>
+    </button>
+    <form id="search-form" class="search" role="search">
+      <input id="search" type="search" placeholder="Search your music" autocomplete="off" enterkeyhint="search">
+    </form>
+    <nav class="tabs" id="tabs">
+      <button data-section="artists" class="active">Artists</button>
+      <button data-section="albums">Albums</button>
+      <button data-section="playlists">Playlists</button>
+      <button data-section="tracks">Songs</button>
+      <button data-section="radios">Radio</button>
+    </nav>
+  </header>
+
+  <main id="content" aria-live="polite"></main>
+
+  <footer id="now-playing" class="now-playing hidden">
+    <img id="np-art" alt="">
+    <div class="np-text">
+      <div id="np-title" class="np-title"></div>
+      <div id="np-artist" class="np-artist"></div>
+    </div>
+    <div class="np-controls">
+      <button id="np-prev" aria-label="Previous">⏮</button>
+      <button id="np-toggle" aria-label="Play or pause">▶</button>
+      <button id="np-next" aria-label="Next">⏭</button>
+    </div>
+    <input id="np-volume" type="range" min="0" max="100" aria-label="Volume">
+  </footer>
+
+  <dialog id="player-dialog">
+    <h2>Choose a speaker</h2>
+    <ul id="player-list"></ul>
+    <form method="dialog"><button class="close">Close</button></form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script src="static/app.js"></script>
+</body>
+</html>
