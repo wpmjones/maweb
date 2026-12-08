@@ -8,29 +8,41 @@ from tests.mock_ma import TOKEN, make_mock
 @pytest.fixture
 async def setup(aiohttp_server, aiohttp_client):
     # server first, so the app (and its MA connection) closes before the mock does
-    async def _setup(schema=28, token=TOKEN):
+    async def _setup(schema=28, token=TOKEN, player="living room"):
         mock = make_mock(schema)
         server = await aiohttp_server(mock)
-        app = create_app(MAClient(str(server.make_url("")), token))
+        app = create_app(MAClient(str(server.make_url("")), token), player=player)
         return await aiohttp_client(app), mock
     return _setup
 
 
-async def test_players_filters_hidden_and_unavailable(setup):
+async def test_locked_player_found_by_name(setup):
     client, _ = await setup()
-    resp = await client.get("/api/players")
+    resp = await client.get("/api/player")
     assert resp.status == 200
-    players = await resp.json()
-    assert [p["name"] for p in players] == ["Den", "Kitchen"]
-    kitchen = players[1]
-    assert kitchen["state"] == "playing"
-    assert kitchen["now_playing"]["title"] == "Blue Train"
-    assert kitchen["now_playing"]["image"].startswith("api/image?url=")
+    player = await resp.json()
+    assert player["name"] == "Living Room"
+    assert player["state"] == "playing"
+    assert player["now_playing"]["title"] == "Blue Train"
+    assert player["now_playing"]["image"].startswith("api/image?url=")
+
+
+async def test_locked_player_found_by_id(setup):
+    client, _ = await setup(player="media_player.living_room")
+    assert (await (await client.get("/api/player")).json())["name"] == "Living Room"
+
+
+async def test_missing_player_lists_choices(setup):
+    client, _ = await setup(player="Garage")
+    resp = await client.get("/api/player")
+    assert resp.status == 502
+    error = (await resp.json())["error"]
+    assert "Garage" in error and "Den, Living Room" in error
 
 
 async def test_bad_token_reports_error(setup):
     client, _ = await setup(token="wrong")
-    resp = await client.get("/api/players")
+    resp = await client.get("/api/player")
     assert resp.status == 502
     assert "rejected the token" in (await resp.json())["error"]
 
@@ -77,6 +89,23 @@ async def test_artist_detail(setup):
     assert len(data["tracks"]) == 3
 
 
+async def test_genres(setup):
+    client, mock = await setup()
+    genres = await (await client.get("/api/library/genres")).json()
+    assert genres[0]["name"] == "Jazz" and genres[0]["media_type"] == "genre"
+    assert mock["calls"][-1][1]["hide_empty"] is True
+    data = await (await client.get("/api/items/genre/library/5")).json()
+    assert data["albums"][0]["name"] == "Blue Train"
+    assert len(data["tracks"]) == 3
+
+
+async def test_play_list_of_uris(setup):
+    client, mock = await setup()
+    uris = ["library://track/10", "library://track/11"]
+    assert (await client.post("/api/play", json={"uri": uris})).status == 200
+    assert mock["calls"][-1][1]["media"] == uris
+
+
 async def test_search(setup):
     client, _ = await setup()
     data = await (await client.get("/api/search?q=coltrane")).json()
@@ -85,28 +114,30 @@ async def test_search(setup):
 
 async def test_play(setup):
     client, mock = await setup()
+    # a player_id from the browser is ignored: only the locked player is used
     resp = await client.post("/api/play", json={"player_id": "den", "uri": "library://album/1",
                                                 "start_item": "11"})
     assert resp.status == 200
     cmd, args = mock["calls"][-1]
     assert cmd == "player_queues/play_media"
-    assert args == {"queue_id": "den", "media": ["library://album/1"], "option": "play",
+    assert args == {"queue_id": "media_player.living_room", "media": ["library://album/1"], "option": "play",
                     "start_item": "11"}
 
 
 async def test_play_rejects_bad_option(setup):
     client, _ = await setup()
-    resp = await client.post("/api/play", json={"player_id": "den", "uri": "x", "option": "x"})
+    resp = await client.post("/api/play", json={"uri": "x", "option": "x"})
     assert resp.status == 400
 
 
 async def test_player_commands(setup):
     client, mock = await setup()
-    assert (await client.post("/api/players/den/next")).status == 200
-    assert mock["calls"][-1] == ("players/cmd/next", {"player_id": "den"})
-    assert (await client.post("/api/players/den/volume", json={"level": 150})).status == 200
-    assert mock["calls"][-1] == ("players/cmd/volume_set", {"player_id": "den", "volume_level": 100})
-    assert (await client.post("/api/players/den/power")).status == 404
+    lr = "media_player.living_room"
+    assert (await client.post("/api/player/next")).status == 200
+    assert mock["calls"][-1] == ("players/cmd/next", {"player_id": lr})
+    assert (await client.post("/api/player/volume", json={"level": 150})).status == 200
+    assert mock["calls"][-1] == ("players/cmd/volume_set", {"player_id": lr, "volume_level": 100})
+    assert (await client.post("/api/player/power")).status == 404
 
 
 async def test_image_proxy_sends_token(setup):
@@ -124,7 +155,7 @@ async def test_image_proxy_only_ma_urls(setup):
 
 async def test_index_and_manifest(setup):
     client, _ = await setup()
-    assert "Choose a speaker" in await (await client.get("/")).text()
+    assert "Playing on" in await (await client.get("/")).text()
     resp = await client.get("/manifest.webmanifest")
     assert resp.content_type == "application/manifest+json"
     assert (await client.get("/static/app.js")).status == 200

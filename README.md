@@ -1,29 +1,34 @@
 # maweb: a family remote for Music Assistant
 
 A small web app that lets anyone on your home network browse your
-[Music Assistant](https://music-assistant.io) library, pick a speaker, and play
-music from an iPhone (or anything with a browser). Nobody signs in: the app
+[Music Assistant](https://music-assistant.io) library and play music on one
+speaker (set by `MA_PLAYER`, "Living Room" by default) from an iPhone, or
+anything with a browser. Nobody signs in: the app
 holds one Music Assistant token on the server and never sends it to browsers.
 
-What family members can do: browse artists, albums, playlists, songs and radio;
+What family members can do: browse artists, albums, genres and playlists;
 search; play now or add to the queue; play/pause, skip and change volume.
-What they can't do: change settings, edit the library, or anything else in MA.
+What they can't do: pick another speaker, change settings, edit the library, or
+anything else in MA. The speaker is fixed on the server, not in the browser.
 
 ## Setup
 
 1. **Make a user for the family in Music Assistant.** In the MA web UI, add a
    regular (non-admin) user, e.g. `family`. Sign in as that user, open the
    profile, and create a **long-lived token**. Copy it.
-2. **Configure.** `cp .env.example .env`, then set `MA_URL` (the address you use
-   for MA's web UI, e.g. `http://192.168.1.10:8095`) and `MA_TOKEN`.
+2. **Configure.** `cp .env.example .env`, then set `MA_URL`, `MA_TOKEN` and
+   `MA_PLAYER`. With the Home Assistant add-on, `MA_URL` is your HA machine's
+   IP on port 8095, e.g. `http://192.168.1.10:8095` (open that in a browser to
+   check: you should see MA's own login page).
 3. **Run it**, either way:
-   - Docker: `docker compose up -d --build`
+   - Docker (works on a Raspberry Pi): `docker compose up -d --build`
    - Python 3.11+: `pip install -r requirements.txt`, then
      `set -a; . ./.env; set +a; python -m maweb`
 4. **On each iPhone:** open `http://<server-ip>:8099` in Safari, tap Share ›
    **Add to Home Screen**. It then opens full-screen like an app.
 
-`http://<server-ip>:8099/api/status` shows whether the app can reach MA.
+`http://<server-ip>:8099/api/status` shows whether the app can reach MA and
+find the speaker. If the name doesn't match, the error lists the speakers MA has.
 
 ## Notes
 

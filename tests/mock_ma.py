@@ -11,12 +11,14 @@ ALBUM = {"item_id": "1", "provider": "library", "media_type": "album", "uri": "l
 ARTIST = {"item_id": "7", "provider": "library", "media_type": "artist",
           "uri": "library://artist/7", "name": "John Coltrane",
           "metadata": {"images": [{"type": "thumb", "path": "http://x/a.jpg", "provider": "x"}]}}
+GENRE = {"item_id": "5", "provider": "library", "media_type": "genre",
+         "uri": "library://genre/5", "name": "Jazz"}
 TRACKS = [{"item_id": str(i), "provider": "library", "media_type": "track",
            "uri": f"library://track/{i}", "name": n, "duration": 400,
            "artists": [{"name": "John Coltrane"}], "album": {"name": "Blue Train"}}
           for i, n in enumerate(["Blue Train", "Moment's Notice", "Locomotion"], start=10)]
 PLAYERS = [
-    {"player_id": "kitchen", "name": "Kitchen", "available": True, "enabled": True,
+    {"player_id": "media_player.living_room", "name": "Living Room", "available": True, "enabled": True,
      "playback_state": "playing", "volume_level": 30,
      "current_media": {"uri": "x", "title": "Blue Train", "artist": "John Coltrane",
                        "image_url": "http://ma/imageproxy/abc123?size=512"}},
@@ -62,8 +64,14 @@ def make_mock(schema: int = 28) -> web.Application:
                 # chunked (partial) reply, like the real server for big lists
                 await ws.send_json({"message_id": mid, "result": TRACKS[:2], "partial": True})
                 await ws.send_json({"message_id": mid, "result": TRACKS[2:]})
-            elif cmd in ("music/playlists/library_items", "music/radios/library_items"):
+            elif cmd == "music/playlists/library_items":
                 await ws.send_json({"message_id": mid, "result": []})
+            elif cmd == "music/genres/library_items":
+                await ws.send_json({"message_id": mid, "result": [GENRE]})
+            elif cmd == "music/genres/albums":
+                await ws.send_json({"message_id": mid, "result": [ALBUM]})
+            elif cmd == "music/genres/tracks":
+                await ws.send_json({"message_id": mid, "result": TRACKS})
             elif cmd == "music/albums/album_tracks":
                 await ws.send_json({"message_id": mid, "result": TRACKS})
             elif cmd == "music/artists/artist_albums":

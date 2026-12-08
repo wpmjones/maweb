@@ -18,14 +18,15 @@ from .ma_client import MAClient, MAError
 LOGGER = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 MA_KEY = web.AppKey("ma", MAClient)
+PLAYER_KEY = web.AppKey("player", str)
 
 # Library sections the page can list, mapped to MA commands.
 LIBRARY_COMMANDS = {
     "artists": "music/artists/library_items",
     "albums": "music/albums/library_items",
     "playlists": "music/playlists/library_items",
+    "genres": "music/genres/library_items",
     "tracks": "music/tracks/library_items",
-    "radios": "music/radios/library_items",
 }
 PLAYER_COMMANDS = {"play_pause", "play", "pause", "stop", "next", "previous"}
 PLAY_OPTIONS = {"play", "replace", "next", "add"}
@@ -133,29 +134,43 @@ def _int(request: web.Request, name: str, default: int, maximum: int | None = No
     return min(value, maximum) if maximum else value
 
 
-async def get_players(request: web.Request) -> web.Response:
-    players = await request.app[MA_KEY].command("players/all")
-    visible = [simplify_player(p) for p in players if player_visible(p)]
-    visible.sort(key=lambda p: p["name"].lower())
-    return web.json_response(visible)
+async def find_player(app: web.Application) -> dict[str, Any]:
+    """The one player this app controls, matched by id or by name (case ignored)."""
+    wanted = app[PLAYER_KEY].strip().casefold()
+    players = await app[MA_KEY].command("players/all") or []
+    for p in players:
+        if p.get("player_id", "").casefold() == wanted:
+            return p
+    for p in players:
+        if (p.get("name") or p.get("display_name") or "").strip().casefold() == wanted:
+            return p
+    names = ", ".join(sorted(p.get("name") or p["player_id"] for p in players if player_visible(p)))
+    raise MAError(f"No player called '{app[PLAYER_KEY]}' in Music Assistant. "
+                  f"Set MA_PLAYER to one of: {names}")
+
+
+async def get_player(request: web.Request) -> web.Response:
+    return web.json_response(simplify_player(await find_player(request.app)))
 
 
 async def get_library(request: web.Request) -> web.Response:
     section = request.match_info["section"]
     if section not in LIBRARY_COMMANDS:
         raise web.HTTPNotFound(text="Unknown library section")
+    extra = {"hide_empty": True} if section == "genres" else {}
     items = await request.app[MA_KEY].command(
         LIBRARY_COMMANDS[section],
         search=request.query.get("search") or None,
         limit=_int(request, "limit", 50, MAX_LIMIT),
         offset=_int(request, "offset", 0),
         order_by=None if request.query.get("search") else "sort_name",
+        **extra,
     )
     return web.json_response([simplify_item(i) for i in items or []])
 
 
 async def get_children(request: web.Request) -> web.Response:
-    """Tracks of an album or playlist, or albums and tracks of an artist."""
+    """Tracks of an album or playlist, or albums and tracks of an artist or genre."""
     media_type = request.match_info["media_type"]
     provider = request.match_info["provider"]
     item_id = request.match_info["item_id"]
@@ -177,7 +192,16 @@ async def get_children(request: web.Request) -> web.Response:
             "albums": [simplify_item(a) for a in albums or []],
             "tracks": [simplify_item(t) for t in (tracks or [])[:100]],
         })
-    raise web.HTTPNotFound(text="Only albums, playlists and artists have children")
+    if media_type == "genre":
+        albums = await ma.command("music/genres/albums", item_id=item_id, limit=100,
+                                  order_by="sort_name")
+        tracks = await ma.command("music/genres/tracks", item_id=item_id, limit=100,
+                                  order_by="random")
+        return web.json_response({
+            "albums": [simplify_item(a) for a in albums or []],
+            "tracks": [simplify_item(t) for t in tracks or []],
+        })
+    raise web.HTTPNotFound(text="Only albums, playlists, artists and genres have children")
 
 
 async def search(request: web.Request) -> web.Response:
@@ -187,32 +211,33 @@ async def search(request: web.Request) -> web.Response:
     result = await request.app[MA_KEY].command(
         "music/search",
         search_query=query,
-        media_types=["artist", "album", "track", "playlist", "radio"],
+        media_types=["artist", "album", "track", "playlist"],
         limit=_int(request, "limit", 12, 50),
         library_only=request.query.get("library_only", "true") != "false",
     )
     out = {}
-    for key in ("artists", "albums", "tracks", "playlists", "radio"):
+    for key in ("artists", "albums", "tracks", "playlists"):
         items = (result or {}).get(key) or []
         if items:
-            out["radios" if key == "radio" else key] = [simplify_item(i) for i in items]
+            out[key] = [simplify_item(i) for i in items]
     return web.json_response(out)
 
 
 async def play(request: web.Request) -> web.Response:
     body = await _json(request)
-    player_id, uri = body.get("player_id"), body.get("uri")
+    uri = body.get("uri")
     option = body.get("option", "play")
-    if not player_id or not uri:
-        raise web.HTTPBadRequest(text="player_id and uri are required")
+    if not uri:
+        raise web.HTTPBadRequest(text="uri is required")
     if option not in PLAY_OPTIONS:
         raise web.HTTPBadRequest(text=f"option must be one of {sorted(PLAY_OPTIONS)}")
     uris = uri if isinstance(uri, list) else [uri]
-    if not all(isinstance(u, str) for u in uris):
-        raise web.HTTPBadRequest(text="uri must be a string or list of strings")
+    if not uris or len(uris) > 500 or not all(isinstance(u, str) for u in uris):
+        raise web.HTTPBadRequest(text="uri must be a string or a list of up to 500 strings")
+    player = await find_player(request.app)
     await request.app[MA_KEY].command(
         "player_queues/play_media",
-        queue_id=player_id,
+        queue_id=player["player_id"],
         media=uris,
         option=option,
         start_item=body.get("start_item") or None,
@@ -221,9 +246,11 @@ async def play(request: web.Request) -> web.Response:
 
 
 async def player_command(request: web.Request) -> web.Response:
-    player_id = request.match_info["player_id"]
     cmd = request.match_info["cmd"]
     ma = request.app[MA_KEY]
+    if cmd not in PLAYER_COMMANDS and cmd != "volume":
+        raise web.HTTPNotFound(text="Unknown player command")
+    player_id = (await find_player(request.app))["player_id"]
     if cmd in PLAYER_COMMANDS:
         await ma.command(f"players/cmd/{cmd}", player_id=player_id)
     elif cmd == "volume":
@@ -279,12 +306,13 @@ async def image(request: web.Request) -> web.StreamResponse:
 async def status(request: web.Request) -> web.Response:
     ma = request.app[MA_KEY]
     try:
-        await ma.command("players/all")
+        player = await find_player(request.app)
     except MAError as err:
-        return web.json_response({"connected": False, "error": str(err)}, status=503)
+        return web.json_response({"connected": ma.connected, "error": str(err)}, status=503)
     info = ma.server_info or {}
     return web.json_response({
         "connected": True,
+        "player": player.get("name"),
         "server_version": info.get("server_version"),
         "schema_version": info.get("schema_version"),
     })
@@ -313,7 +341,7 @@ async def index(request: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
-def create_app(ma: MAClient | None = None) -> web.Application:
+def create_app(ma: MAClient | None = None, player: str | None = None) -> web.Application:
     if ma is None:
         ma = MAClient(
             os.environ.get("MA_URL", "http://homeassistant.local:8095"),
@@ -321,6 +349,7 @@ def create_app(ma: MAClient | None = None) -> web.Application:
         )
     app = web.Application(middlewares=[errors_middleware])
     app[MA_KEY] = ma
+    app[PLAYER_KEY] = player or os.environ.get("MA_PLAYER", "Living Room")
 
     async def lifecycle(app: web.Application):
         await ma.start()
@@ -330,8 +359,8 @@ def create_app(ma: MAClient | None = None) -> web.Application:
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get("/", index)
     app.router.add_get("/api/status", status)
-    app.router.add_get("/api/players", get_players)
-    app.router.add_post("/api/players/{player_id}/{cmd}", player_command)
+    app.router.add_get("/api/player", get_player)
+    app.router.add_post("/api/player/{cmd}", player_command)
     app.router.add_get("/api/library/{section}", get_library)
     app.router.add_get("/api/items/{media_type}/{provider}/{item_id}", get_children)
     app.router.add_get("/api/search", search)

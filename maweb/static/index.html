@@ -16,22 +16,21 @@
 </head>
 <body>
   <header class="top">
-    <button id="player-button" class="player-button" aria-haspopup="dialog">
+    <div class="player-button">
       <span class="pb-text">
         <span class="label">Playing on</span>
-        <span id="player-name" class="name">Choose a speaker</span>
+        <span id="player-name" class="name">…</span>
       </span>
-      <span class="chev" aria-hidden="true">▾</span>
-    </button>
+      <span id="player-state" class="chev"></span>
+    </div>
     <form id="search-form" class="search" role="search">
       <input id="search" type="search" placeholder="Search your music" autocomplete="off" enterkeyhint="search">
     </form>
     <nav class="tabs" id="tabs">
       <button data-section="artists" class="active">Artists</button>
       <button data-section="albums">Albums</button>
+      <button data-section="genres">Genres</button>
       <button data-section="playlists">Playlists</button>
-      <button data-section="tracks">Songs</button>
-      <button data-section="radios">Radio</button>
     </nav>
   </header>
 
@@ -50,12 +49,6 @@
     </div>
     <input id="np-volume" type="range" min="0" max="100" aria-label="Volume">
   </footer>
-
-  <dialog id="player-dialog">
-    <h2>Choose a speaker</h2>
-    <ul id="player-list"></ul>
-    <form method="dialog"><button class="close">Close</button></form>
-  </dialog>
 
   <div id="toast" class="toast" role="status"></div>
   <script src="static/app.js"></script>
