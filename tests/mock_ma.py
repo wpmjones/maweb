@@ -100,6 +100,8 @@ def make_mock(schema: int = 28) -> web.Application:
             return web.Response(status=401)
         if request.match_info.get("proxy_id") == "missing":
             return web.Response(status=404)
+        if request.match_info.get("proxy_id") and request.query.get("size") not in ("512", None):
+            return web.Response(status=400, text="unsupported size")  # like MA 2.10
         return web.Response(body=b"\x89PNG fake", content_type="image/png")
 
     app.router.add_get("/ws", ws_handler)

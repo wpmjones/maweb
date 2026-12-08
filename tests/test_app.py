@@ -68,7 +68,7 @@ async def test_library_albums_shape(setup):
     assert items[0]["name"] == "Blue Train"
     assert items[0]["subtitle"] == "John Coltrane · 1957"
     assert items[0]["image"] == ("api/image?path=%2Fmusic%2Fcover.jpg&provider=filesystem"
-                                 "&size=300&proxy_id=abc123")
+                                 "&size=512&proxy_id=abc123")
     cmd, args = mock["calls"][-1]
     assert cmd == "music/albums/library_items" and args["limit"] == 10
     assert "search" not in args  # None values are not sent
@@ -148,7 +148,15 @@ async def test_image_proxy_sends_token(setup):
     client, mock = await setup()
     resp = await client.get("/api/image?proxy_id=abc123")
     assert resp.status == 200
-    assert mock["image_requests"] == ["/imageproxy/abc123?size=300&fmt=jpg"]
+    assert mock["image_requests"] == ["/imageproxy/abc123?size=512&fmt=jpg"]
+
+
+async def test_image_unsupported_size_falls_back_to_512(setup):
+    client, mock = await setup()
+    resp = await client.get("/api/image?proxy_id=abc123&size=300")
+    assert resp.status == 200
+    assert mock["image_requests"] == ["/imageproxy/abc123?size=300&fmt=jpg",
+                                      "/imageproxy/abc123?size=512&fmt=jpg"]
     assert await resp.read() == b"\x89PNG fake"
 
 
@@ -156,10 +164,10 @@ async def test_image_falls_back_to_path_form(setup):
     client, mock = await setup()
     resp = await client.get("/api/image?proxy_id=missing&path=/music/a%20b.jpg&provider=filesystem")
     assert resp.status == 200
-    with_fmt, without_fmt, second = mock["image_requests"]
-    assert with_fmt == "/imageproxy/missing?size=300&fmt=jpg"
+    with_fmt, without_fmt, second = mock["image_requests"][:3]
+    assert with_fmt == "/imageproxy/missing?size=512&fmt=jpg"
     assert without_fmt.startswith("/imageproxy/missing")
-    assert second == "/imageproxy?path=/music/a%2520b.jpg&provider=filesystem&size=300"
+    assert second == "/imageproxy?path=/music/a%2520b.jpg&provider=filesystem&size=512"
 
 
 async def test_image_not_found(setup):

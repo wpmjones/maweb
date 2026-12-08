@@ -198,7 +198,7 @@ async function detailView(item) {
     // A genre is played as the (shuffled) songs the server picked for it.
     const target = item.media_type === "genre" ? (data.tracks || []).map((t) => t.uri) : item;
     const head = el("div", { class: "detail-head" },
-      art(item.image && item.image.replace("size=300", "size=500")),
+      art(item.image),
       el("div", {},
         el("h1", {}, item.name),
         item.subtitle ? el("div", { class: "sub" }, item.subtitle) : null,
