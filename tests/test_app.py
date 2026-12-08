@@ -145,9 +145,10 @@ async def test_player_commands(setup):
 
 
 async def test_image_proxy_sends_token(setup):
-    client, _ = await setup()
+    client, mock = await setup()
     resp = await client.get("/api/image?proxy_id=abc123")
     assert resp.status == 200
+    assert mock["image_requests"] == ["/imageproxy/abc123?size=300&fmt=jpg"]
     assert await resp.read() == b"\x89PNG fake"
 
 
@@ -155,8 +156,9 @@ async def test_image_falls_back_to_path_form(setup):
     client, mock = await setup()
     resp = await client.get("/api/image?proxy_id=missing&path=/music/a%20b.jpg&provider=filesystem")
     assert resp.status == 200
-    first, second = mock["image_requests"]
-    assert first.startswith("/imageproxy/missing")
+    with_fmt, without_fmt, second = mock["image_requests"]
+    assert with_fmt == "/imageproxy/missing?size=300&fmt=jpg"
+    assert without_fmt.startswith("/imageproxy/missing")
     assert second == "/imageproxy?path=/music/a%2520b.jpg&provider=filesystem&size=300"
 
 

@@ -299,7 +299,10 @@ def _image_candidates(ma: MAClient, q: Any, size: int) -> list[tuple[str, bool]]
             raise web.HTTPBadRequest(text="Only Music Assistant images are proxied")
         out.append((url, True))
     if q.get("proxy_id"):
-        out.append((f"{base}/imageproxy/{quote(q['proxy_id'], safe='')}?size={size}", True))
+        # MA 2.10 answers 404 here unless fmt is given (its own URLs use fmt=jpg).
+        pid = quote(q["proxy_id"], safe="")
+        out.append((f"{base}/imageproxy/{pid}?size={size}&fmt=jpg", True))
+        out.append((f"{base}/imageproxy/{pid}?size={size}", True))
     path = q.get("path")
     if path:
         provider = quote(q.get("provider", ""), safe="")
