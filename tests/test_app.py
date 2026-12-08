@@ -25,6 +25,8 @@ async def test_locked_player_found_by_name(setup):
     assert player["state"] == "playing"
     assert player["now_playing"]["title"] == "Blue Train"
     assert player["now_playing"]["image"].startswith("api/image?url=")
+    assert player["now_playing"]["duration"] == 643
+    assert 64 <= player["now_playing"]["elapsed"] <= 70  # 60s + ~5s since MA's update
 
 
 async def test_locked_player_found_by_id(setup):
@@ -65,7 +67,8 @@ async def test_library_albums_shape(setup):
     items = await (await client.get("/api/library/albums?limit=10")).json()
     assert items[0]["name"] == "Blue Train"
     assert items[0]["subtitle"] == "John Coltrane · 1957"
-    assert items[0]["image"] == "api/image?proxy_id=abc123&size=300"
+    assert items[0]["image"] == ("api/image?path=%2Fmusic%2Fcover.jpg&provider=filesystem"
+                                 "&size=300&proxy_id=abc123")
     cmd, args = mock["calls"][-1]
     assert cmd == "music/albums/library_items" and args["limit"] == 10
     assert "search" not in args  # None values are not sent
@@ -146,6 +149,20 @@ async def test_image_proxy_sends_token(setup):
     resp = await client.get("/api/image?proxy_id=abc123")
     assert resp.status == 200
     assert await resp.read() == b"\x89PNG fake"
+
+
+async def test_image_falls_back_to_path_form(setup):
+    client, mock = await setup()
+    resp = await client.get("/api/image?proxy_id=missing&path=/music/a%20b.jpg&provider=filesystem")
+    assert resp.status == 200
+    first, second = mock["image_requests"]
+    assert first.startswith("/imageproxy/missing")
+    assert second == "/imageproxy?path=/music/a%2520b.jpg&provider=filesystem&size=300"
+
+
+async def test_image_not_found(setup):
+    client, _ = await setup()
+    assert (await client.get("/api/image?proxy_id=missing")).status == 404
 
 
 async def test_image_proxy_only_ma_urls(setup):

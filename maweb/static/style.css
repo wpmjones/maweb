@@ -75,7 +75,12 @@ h2.section { font-size: 15px; color: var(--muted); margin: 18px 0 6px; font-weig
 .np-controls { display: flex; gap: 4px; }
 .np-controls button { width: 40px; height: 40px; font-size: 18px; border-radius: 50%; }
 #np-toggle { background: var(--accent); color: #fff; }
-#np-volume { grid-column: 1 / 4; width: 100%; accent-color: var(--accent); }
+.np-progress { grid-column: 1 / 4; display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.np-track { flex: 1; height: 4px; border-radius: 2px; background: #3a4150; overflow: hidden; }
+#np-bar { height: 100%; width: 0; background: var(--text); }
+.np-vol { grid-column: 1 / 4; display: flex; align-items: center; gap: 8px; font-size: 14px; }
+#np-volume { flex: 1; accent-color: var(--accent); }
 
 .toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 12px);
   transform: translate(-50%, -150%); background: #2c3342; padding: 10px 16px; border-radius: 999px;

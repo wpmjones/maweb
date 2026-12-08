@@ -47,7 +47,16 @@
       <button id="np-toggle" aria-label="Play or pause">▶</button>
       <button id="np-next" aria-label="Next">⏭</button>
     </div>
-    <input id="np-volume" type="range" min="0" max="100" aria-label="Volume">
+    <div id="np-progress" class="np-progress">
+      <span id="np-time">0:00</span>
+      <div class="np-track"><div id="np-bar"></div></div>
+      <span id="np-dur">0:00</span>
+    </div>
+    <label id="np-vol-row" class="np-vol">
+      <span aria-hidden="true">🔈</span>
+      <input id="np-volume" type="range" min="0" max="100" aria-label="Volume">
+      <span aria-hidden="true">🔊</span>
+    </label>
   </footer>
 
   <div id="toast" class="toast" role="status"></div>
