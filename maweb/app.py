@@ -49,7 +49,12 @@ def _image(obj: dict[str, Any] | None) -> dict[str, Any] | None:
     return _image(album) if isinstance(album, dict) and album is not obj else None
 
 
-def image_url(img: dict[str, Any] | None, size: int = 300) -> str | None:
+# MA 2.10's image proxy rejects most sizes (300 gives 400/404); 512 is what MA's
+# own UI asks for and works.
+IMAGE_SIZE = 512
+
+
+def image_url(img: dict[str, Any] | None, size: int = IMAGE_SIZE) -> str | None:
     """URL the browser can load: always via this server, so MA need not be exposed."""
     if not img or not img.get("path"):
         return None
@@ -299,9 +304,11 @@ def _image_candidates(ma: MAClient, q: Any, size: int) -> list[tuple[str, bool]]
             raise web.HTTPBadRequest(text="Only Music Assistant images are proxied")
         out.append((url, True))
     if q.get("proxy_id"):
-        # MA 2.10 answers 404 here unless fmt is given (its own URLs use fmt=jpg).
+        # MA 2.10 answers 404 here unless fmt is given (its own URLs use fmt=jpg),
+        # and only accepts some sizes, so fall back to the size MA's own UI uses.
         pid = quote(q["proxy_id"], safe="")
-        out.append((f"{base}/imageproxy/{pid}?size={size}&fmt=jpg", True))
+        for s in dict.fromkeys((size, IMAGE_SIZE)):
+            out.append((f"{base}/imageproxy/{pid}?size={s}&fmt=jpg", True))
         out.append((f"{base}/imageproxy/{pid}?size={size}", True))
     path = q.get("path")
     if path:
@@ -319,7 +326,7 @@ async def image(request: web.Request) -> web.StreamResponse:
     """Fetch artwork through this server, so the phone needs no access to MA itself."""
     from yarl import URL
     ma = request.app[MA_KEY]
-    size = _int(request, "size", 300, 1000)
+    size = _int(request, "size", IMAGE_SIZE, 1024)
     tried = []
     for url, send_token in _image_candidates(ma, request.query, size):
         headers = ma.auth_headers() if send_token else {}
