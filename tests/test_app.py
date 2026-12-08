@@ -107,9 +107,10 @@ async def test_play_list_of_uris(setup):
 
 
 async def test_search(setup):
-    client, _ = await setup()
+    client, mock = await setup()
     data = await (await client.get("/api/search?q=coltrane")).json()
     assert set(data) == {"artists", "albums", "tracks"}
+    assert mock["calls"][-1][1]["library_only"] is False  # streaming services too
 
 
 async def test_play(setup):
