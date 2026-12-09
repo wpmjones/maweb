@@ -32,7 +32,7 @@ LIBRARY_COMMANDS = {
     "tracks": "music/tracks/library_items",
 }
 PLAYER_COMMANDS = {"play_pause", "play", "pause", "stop", "next", "previous"}
-PLAY_OPTIONS = {"play", "replace", "next", "add"}
+PLAY_OPTIONS = {"auto", "play", "replace", "next", "add"}
 MAX_LIMIT = 200
 
 
@@ -270,7 +270,7 @@ async def search(request: web.Request) -> web.Response:
 async def play(request: web.Request) -> web.Response:
     body = await _json(request)
     uri = body.get("uri")
-    option = body.get("option", "play")
+    option = body.get("option", "auto")
     if not uri:
         raise web.HTTPBadRequest(text="uri is required")
     if option not in PLAY_OPTIONS:
@@ -279,6 +279,13 @@ async def play(request: web.Request) -> web.Response:
     if not uris or len(uris) > 500 or not all(isinstance(u, str) for u in uris):
         raise web.HTTPBadRequest(text="uri must be a string or a list of up to 500 strings")
     player = await find_player(request.app)
+    if option == "auto":
+        # Guests take turns: while something plays, new picks go to the end of
+        # the queue so nobody's earlier choice is cut off or removed. When
+        # nothing plays (idle or paused), it starts right away; "play" inserts
+        # at the current spot, so the rest of the queue is kept either way.
+        state = player.get("playback_state") or player.get("state")
+        option = "add" if state == "playing" else "play"
     await request.app[MA_KEY].command(
         "player_queues/play_media",
         queue_id=player["player_id"],
@@ -286,7 +293,7 @@ async def play(request: web.Request) -> web.Response:
         option=option,
         start_item=body.get("start_item") or None,
     )
-    return web.json_response({"ok": True})
+    return web.json_response({"ok": True, "queued": option in ("add", "next")})
 
 
 async def player_command(request: web.Request) -> web.Response:

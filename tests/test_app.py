@@ -146,8 +146,28 @@ async def test_play(setup):
     assert resp.status == 200
     cmd, args = mock["calls"][-1]
     assert cmd == "player_queues/play_media"
-    assert args == {"queue_id": "media_player.living_room", "media": ["library://album/1"], "option": "play",
+    # Living Room is playing in the mock, so the pick is added to the queue
+    assert args == {"queue_id": "media_player.living_room", "media": ["library://album/1"], "option": "add",
                     "start_item": "11"}
+
+
+async def test_play_starts_right_away_when_nothing_plays(setup):
+    from tests.mock_ma import PLAYERS
+    client, mock = await setup()
+    PLAYERS[0]["playback_state"] = "idle"
+    try:
+        resp = await client.post("/api/play", json={"uri": "library://track/10"})
+        assert (await resp.json())["queued"] is False
+        assert mock["calls"][-1][1]["option"] == "play"
+    finally:
+        PLAYERS[0]["playback_state"] = "playing"
+
+
+async def test_play_queues_while_playing(setup):
+    client, mock = await setup()
+    resp = await client.post("/api/play", json={"uri": "library://track/10"})
+    assert (await resp.json())["queued"] is True
+    assert mock["calls"][-1][1]["option"] == "add"
 
 
 async def test_play_rejects_bad_option(setup):
