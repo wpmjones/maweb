@@ -6,6 +6,7 @@ which only allows browsing the library and controlling players.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -14,6 +15,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientTimeout, web
 
+from . import __version__, fuzzy
 from .ma_client import MAClient, MAError
 
 LOGGER = logging.getLogger(__name__)
@@ -30,7 +32,7 @@ LIBRARY_COMMANDS = {
     "tracks": "music/tracks/library_items",
 }
 PLAYER_COMMANDS = {"play_pause", "play", "pause", "stop", "next", "previous"}
-PLAY_OPTIONS = {"play", "replace", "next", "add"}
+PLAY_OPTIONS = {"auto", "play", "replace", "next", "add"}
 MAX_LIMIT = 200
 
 
@@ -225,30 +227,50 @@ async def get_children(request: web.Request) -> web.Response:
     raise web.HTTPNotFound(text="Only albums, playlists, artists and genres have children")
 
 
-async def search(request: web.Request) -> web.Response:
-    query = request.query.get("q", "").strip()
-    if not query:
-        return web.json_response({})
+SEARCH_SECTIONS = ("artists", "albums", "tracks", "playlists")
+
+
+async def _ma_search(request: web.Request, query: str, limit: int) -> dict[str, list]:
     result = await request.app[MA_KEY].command(
         "music/search",
         search_query=query,
         media_types=["artist", "album", "track", "playlist"],
-        limit=_int(request, "limit", 12, 50),
+        limit=limit,
         # Guests should find anything, so streaming services are searched too.
         library_only=request.query.get("library_only", "false") == "true",
     )
-    out = {}
-    for key in ("artists", "albums", "tracks", "playlists"):
-        items = (result or {}).get(key) or []
-        if items:
-            out[key] = [simplify_item(i) for i in items]
-    return web.json_response(out)
+    return {key: [simplify_item(i) for i in (result or {}).get(key) or []]
+            for key in SEARCH_SECTIONS}
+
+
+async def search(request: web.Request) -> web.Response:
+    query = request.query.get("q", "").strip()
+    if not query:
+        return web.json_response({})
+    limit = _int(request, "limit", 12, 50)
+    found = await _ma_search(request, query, limit)
+
+    # MA only finds exact text. If nothing really matches what was typed, it may
+    # be a typo: search looser variants and keep the close matches, after any
+    # results MA did find.
+    if fuzzy.needs_fallback(query, found):
+        extra = await asyncio.gather(
+            *(_ma_search(request, q, 25) for q in fuzzy.fallback_queries(query)),
+            return_exceptions=True,
+        )
+        for key in SEARCH_SECTIONS:
+            pool = [i for r in extra if isinstance(r, dict) for i in r[key]]
+            known = {i["uri"] for i in found[key]}
+            close = fuzzy.rank(query, [i for i in pool if i["uri"] not in known], limit)
+            found[key] = (found[key] + close)[:limit]
+
+    return web.json_response({key: items for key, items in found.items() if items})
 
 
 async def play(request: web.Request) -> web.Response:
     body = await _json(request)
     uri = body.get("uri")
-    option = body.get("option", "play")
+    option = body.get("option", "auto")
     if not uri:
         raise web.HTTPBadRequest(text="uri is required")
     if option not in PLAY_OPTIONS:
@@ -257,6 +279,13 @@ async def play(request: web.Request) -> web.Response:
     if not uris or len(uris) > 500 or not all(isinstance(u, str) for u in uris):
         raise web.HTTPBadRequest(text="uri must be a string or a list of up to 500 strings")
     player = await find_player(request.app)
+    if option == "auto":
+        # Guests take turns: while something plays, new picks go to the end of
+        # the queue so nobody's earlier choice is cut off or removed. When
+        # nothing plays (idle or paused), it starts right away; "play" inserts
+        # at the current spot, so the rest of the queue is kept either way.
+        state = player.get("playback_state") or player.get("state")
+        option = "add" if state == "playing" else "play"
     await request.app[MA_KEY].command(
         "player_queues/play_media",
         queue_id=player["player_id"],
@@ -264,7 +293,7 @@ async def play(request: web.Request) -> web.Response:
         option=option,
         start_item=body.get("start_item") or None,
     )
-    return web.json_response({"ok": True})
+    return web.json_response({"ok": True, "queued": option in ("add", "next")})
 
 
 async def player_command(request: web.Request) -> web.Response:
@@ -349,9 +378,11 @@ async def status(request: web.Request) -> web.Response:
     try:
         player = await find_player(request.app)
     except MAError as err:
-        return web.json_response({"connected": ma.connected, "error": str(err)}, status=503)
+        return web.json_response({"app_version": __version__, "connected": ma.connected,
+                                  "error": str(err)}, status=503)
     info = ma.server_info or {}
     return web.json_response({
+        "app_version": __version__,
         "connected": True,
         "player": player.get("name"),
         "server_version": info.get("server_version"),
@@ -378,6 +409,10 @@ async def errors_middleware(request: web.Request, handler):
         return web.json_response({"error": str(err)}, status=502)
 
 
+async def to_home(request: web.Request) -> web.Response:
+    raise web.HTTPFound("/")
+
+
 async def index(request: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
@@ -399,6 +434,8 @@ def create_app(ma: MAClient | None = None, player: str | None = None) -> web.App
 
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get("/", index)
+    # An older jukebox app lived at /jukebox and its QR code is already printed.
+    app.router.add_get(r"/jukebox{rest:(/.*)?}", to_home)
     app.router.add_get("/api/status", status)
     app.router.add_get("/api/player", get_player)
     app.router.add_post("/api/player/{cmd}", player_command)

@@ -67,8 +67,16 @@ async function refreshPlayer() {
 
 const STATE_LABEL = { playing: "Playing", paused: "Paused", idle: "Idle" };
 
+function renderPlayButtons() {
+  for (const b of document.querySelectorAll("button.play")) b.textContent = busy() ? "+" : "▶";
+  for (const b of document.querySelectorAll("button.play-main")) {
+    b.textContent = busy() ? "+ Add to queue" : "▶ Play now";
+  }
+}
+
 function renderPlayer() {
   const p = state.player;
+  renderPlayButtons();
   $("player-name").textContent = p ? p.name : "Speaker not available";
   $("player-state").textContent = p ? STATE_LABEL[p.state] || p.state : "";
   const bar = $("now-playing");
@@ -115,12 +123,16 @@ async function playerCmd(cmd, body) {
 
 // ---------- playing
 // `what` is a media item, or a list of uris (e.g. the songs of a genre)
-async function play(what, { startItem, option = "play" } = {}) {
+// The server decides: play now if nothing is playing, otherwise add to the end
+// of the queue so earlier picks aren't cut off.
+const busy = () => !!state.player && state.player.state === "playing";
+
+async function play(what, { startItem } = {}) {
   const uri = Array.isArray(what) ? what : what.uri;
   try {
-    await post("api/play", { uri, option, start_item: startItem });
+    const res = await post("api/play", { uri, option: "auto", start_item: startItem });
     const where = state.player ? state.player.name : "the speaker";
-    toast(option === "add" ? "Added to the queue" : `Playing in ${where}`);
+    toast(res.queued ? "Added to the queue" : `Playing in ${where}`);
     setTimeout(refreshPlayer, 800);
   } catch (e) { toast(`Couldn't play: ${e.message}`); }
 }
@@ -154,9 +166,9 @@ function itemRow(item, { number, onPlay, album } = {}) {
       el("div", { class: "title" }, item.name),
       item.subtitle ? el("div", { class: "sub" }, album ? item.subtitle.split(" · ")[0] : item.subtitle) : null),
     el("button", {
-      class: "play", "aria-label": `Play ${item.name}`,
+      class: "play", "aria-label": `${busy() ? "Add to queue" : "Play"}: ${item.name}`,
       onclick: (e) => { e.stopPropagation(); (onPlay || (() => play(item)))(); },
-    }, "▶"));
+    }, busy() ? "+" : "▶"));
 }
 
 function loading() { content().replaceChildren(el("div", { class: "empty" }, "Loading…")); }
@@ -203,8 +215,8 @@ async function detailView(item) {
         el("h1", {}, item.name),
         item.subtitle ? el("div", { class: "sub" }, item.subtitle) : null,
         el("div", { class: "actions" },
-          el("button", { class: "btn", onclick: () => play(target) }, "▶ Play"),
-          el("button", { class: "btn secondary", onclick: () => play(target, { option: "add" }) }, "+ Queue"))));
+          el("button", { class: "btn play-main", onclick: () => play(target) },
+            busy() ? "+ Add to queue" : "▶ Play now"))));
     const parts = [backButton(), head];
     if (data.albums && data.albums.length) {
       parts.push(el("h2", { class: "section" }, "Albums"),
@@ -245,7 +257,11 @@ $("search-form").onsubmit = (e) => {
   e.preventDefault();
   const q = $("search").value.trim();
   $("search").blur();
-  if (q) { state.history = []; show(() => searchView(q), { push: false }); }
+  if (q) {
+    for (const b of $("tabs").querySelectorAll("button")) b.classList.remove("active");
+    state.history = [];
+    show(() => searchView(q), { push: false });
+  }
   else showSection(state.section);
 };
 $("search").addEventListener("search", () => { if (!$("search").value) showSection(state.section); });

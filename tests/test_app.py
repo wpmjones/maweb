@@ -53,6 +53,14 @@ async def test_missing_token(setup):
     client, _ = await setup(token=None)
     resp = await client.get("/api/status")
     assert resp.status == 503
+    assert (await resp.json())["app_version"]
+
+
+async def test_status_shows_app_version(setup):
+    from maweb import __version__
+    client, _ = await setup()
+    data = await (await client.get("/api/status")).json()
+    assert data["app_version"] == __version__ and data["player"] == "Living Room"
 
 
 async def test_old_server_without_auth(setup):
@@ -109,6 +117,28 @@ async def test_play_list_of_uris(setup):
     assert mock["calls"][-1][1]["media"] == uris
 
 
+async def test_search_with_typo_finds_close_matches(setup):
+    client, mock = await setup()
+    data = await (await client.get("/api/search?q=blu%20trian")).json()
+    assert data["albums"][0]["name"] == "Blue Train"
+    assert data["tracks"][0]["name"] == "Blue Train"  # closest first
+    assert "Locomotion" not in [t["name"] for t in data["tracks"]]
+    searched = [a["search_query"] for c, a in mock["calls"] if c == "music/search"]
+    assert searched[0] == "blu trian" and len(searched) > 1
+
+
+async def test_exact_search_does_not_fan_out(setup):
+    client, mock = await setup()
+    data = await (await client.get("/api/search?q=locomotion")).json()
+    assert [t["name"] for t in data["tracks"]] == ["Locomotion"]
+    assert sum(c == "music/search" for c, _ in mock["calls"]) == 1
+
+
+async def test_search_nonsense_finds_nothing(setup):
+    client, _ = await setup()
+    assert await (await client.get("/api/search?q=zzqxv")).json() == {}
+
+
 async def test_search(setup):
     client, mock = await setup()
     data = await (await client.get("/api/search?q=coltrane")).json()
@@ -124,8 +154,28 @@ async def test_play(setup):
     assert resp.status == 200
     cmd, args = mock["calls"][-1]
     assert cmd == "player_queues/play_media"
-    assert args == {"queue_id": "media_player.living_room", "media": ["library://album/1"], "option": "play",
+    # Living Room is playing in the mock, so the pick is added to the queue
+    assert args == {"queue_id": "media_player.living_room", "media": ["library://album/1"], "option": "add",
                     "start_item": "11"}
+
+
+async def test_play_starts_right_away_when_nothing_plays(setup):
+    from tests.mock_ma import PLAYERS
+    client, mock = await setup()
+    PLAYERS[0]["playback_state"] = "idle"
+    try:
+        resp = await client.post("/api/play", json={"uri": "library://track/10"})
+        assert (await resp.json())["queued"] is False
+        assert mock["calls"][-1][1]["option"] == "play"
+    finally:
+        PLAYERS[0]["playback_state"] = "playing"
+
+
+async def test_play_queues_while_playing(setup):
+    client, mock = await setup()
+    resp = await client.post("/api/play", json={"uri": "library://track/10"})
+    assert (await resp.json())["queued"] is True
+    assert mock["calls"][-1][1]["option"] == "add"
 
 
 async def test_play_rejects_bad_option(setup):
@@ -179,6 +229,15 @@ async def test_image_proxy_only_ma_urls(setup):
     client, _ = await setup()
     resp = await client.get("/api/image?url=http://evil.example/imageproxy/x")
     assert resp.status == 400
+
+
+async def test_old_jukebox_qr_code_still_works(setup):
+    client, _ = await setup()
+    for path in ("/jukebox", "/jukebox/", "/jukebox/index.html"):
+        resp = await client.get(path, allow_redirects=False)
+        assert resp.status == 302 and resp.headers["Location"] == "/", path
+    resp = await client.get("/jukebox")
+    assert "Playing on" in await resp.text()
 
 
 async def test_index_and_manifest(setup):
