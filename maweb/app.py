@@ -407,6 +407,10 @@ async def errors_middleware(request: web.Request, handler):
         return web.json_response({"error": str(err)}, status=502)
 
 
+async def to_home(request: web.Request) -> web.Response:
+    raise web.HTTPFound("/")
+
+
 async def index(request: web.Request) -> web.FileResponse:
     return web.FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
@@ -428,6 +432,8 @@ def create_app(ma: MAClient | None = None, player: str | None = None) -> web.App
 
     app.cleanup_ctx.append(lifecycle)
     app.router.add_get("/", index)
+    # An older jukebox app lived at /jukebox and its QR code is already printed.
+    app.router.add_get(r"/jukebox{rest:(/.*)?}", to_home)
     app.router.add_get("/api/status", status)
     app.router.add_get("/api/player", get_player)
     app.router.add_post("/api/player/{cmd}", player_command)

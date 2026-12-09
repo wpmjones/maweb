@@ -223,6 +223,15 @@ async def test_image_proxy_only_ma_urls(setup):
     assert resp.status == 400
 
 
+async def test_old_jukebox_qr_code_still_works(setup):
+    client, _ = await setup()
+    for path in ("/jukebox", "/jukebox/", "/jukebox/index.html"):
+        resp = await client.get(path, allow_redirects=False)
+        assert resp.status == 302 and resp.headers["Location"] == "/", path
+    resp = await client.get("/jukebox")
+    assert "Playing on" in await resp.text()
+
+
 async def test_index_and_manifest(setup):
     client, _ = await setup()
     assert "Playing on" in await (await client.get("/")).text()
