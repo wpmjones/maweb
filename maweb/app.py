@@ -15,7 +15,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientTimeout, web
 
-from . import fuzzy
+from . import __version__, fuzzy
 from .ma_client import MAClient, MAError
 
 LOGGER = logging.getLogger(__name__)
@@ -378,9 +378,11 @@ async def status(request: web.Request) -> web.Response:
     try:
         player = await find_player(request.app)
     except MAError as err:
-        return web.json_response({"connected": ma.connected, "error": str(err)}, status=503)
+        return web.json_response({"app_version": __version__, "connected": ma.connected,
+                                  "error": str(err)}, status=503)
     info = ma.server_info or {}
     return web.json_response({
+        "app_version": __version__,
         "connected": True,
         "player": player.get("name"),
         "server_version": info.get("server_version"),

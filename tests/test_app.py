@@ -53,6 +53,14 @@ async def test_missing_token(setup):
     client, _ = await setup(token=None)
     resp = await client.get("/api/status")
     assert resp.status == 503
+    assert (await resp.json())["app_version"]
+
+
+async def test_status_shows_app_version(setup):
+    from maweb import __version__
+    client, _ = await setup()
+    data = await (await client.get("/api/status")).json()
+    assert data["app_version"] == __version__ and data["player"] == "Living Room"
 
 
 async def test_old_server_without_auth(setup):
