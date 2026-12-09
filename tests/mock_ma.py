@@ -84,8 +84,16 @@ def make_mock(schema: int = 28) -> web.Application:
             elif cmd == "music/artists/artist_tracks":
                 await ws.send_json({"message_id": mid, "result": TRACKS})
             elif cmd == "music/search":
+                # like MA: only names (or artist names) that contain the query
+                q = args["search_query"].lower()
+
+                def hit(item):
+                    names = [item["name"]] + [a["name"] for a in item.get("artists", [])]
+                    return any(q in n.lower() for n in names)
                 await ws.send_json({"message_id": mid, "result": {
-                    "artists": [ARTIST], "albums": [ALBUM], "tracks": TRACKS,
+                    "artists": [a for a in [ARTIST] if hit(a)],
+                    "albums": [a for a in [ALBUM] if hit(a)],
+                    "tracks": [t for t in TRACKS if hit(t)],
                     "playlists": [], "radio": []}})
             elif cmd.startswith("players/cmd/") or cmd == "player_queues/play_media":
                 await ws.send_json({"message_id": mid, "result": None})

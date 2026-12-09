@@ -6,6 +6,7 @@ which only allows browsing the library and controlling players.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -14,6 +15,7 @@ from typing import Any
 
 from aiohttp import ClientError, ClientTimeout, web
 
+from . import fuzzy
 from .ma_client import MAClient, MAError
 
 LOGGER = logging.getLogger(__name__)
@@ -225,24 +227,44 @@ async def get_children(request: web.Request) -> web.Response:
     raise web.HTTPNotFound(text="Only albums, playlists, artists and genres have children")
 
 
-async def search(request: web.Request) -> web.Response:
-    query = request.query.get("q", "").strip()
-    if not query:
-        return web.json_response({})
+SEARCH_SECTIONS = ("artists", "albums", "tracks", "playlists")
+
+
+async def _ma_search(request: web.Request, query: str, limit: int) -> dict[str, list]:
     result = await request.app[MA_KEY].command(
         "music/search",
         search_query=query,
         media_types=["artist", "album", "track", "playlist"],
-        limit=_int(request, "limit", 12, 50),
+        limit=limit,
         # Guests should find anything, so streaming services are searched too.
         library_only=request.query.get("library_only", "false") == "true",
     )
-    out = {}
-    for key in ("artists", "albums", "tracks", "playlists"):
-        items = (result or {}).get(key) or []
-        if items:
-            out[key] = [simplify_item(i) for i in items]
-    return web.json_response(out)
+    return {key: [simplify_item(i) for i in (result or {}).get(key) or []]
+            for key in SEARCH_SECTIONS}
+
+
+async def search(request: web.Request) -> web.Response:
+    query = request.query.get("q", "").strip()
+    if not query:
+        return web.json_response({})
+    limit = _int(request, "limit", 12, 50)
+    found = await _ma_search(request, query, limit)
+
+    # MA only finds exact text. If nothing really matches what was typed, it may
+    # be a typo: search looser variants and keep the close matches, after any
+    # results MA did find.
+    if fuzzy.needs_fallback(query, found):
+        extra = await asyncio.gather(
+            *(_ma_search(request, q, 25) for q in fuzzy.fallback_queries(query)),
+            return_exceptions=True,
+        )
+        for key in SEARCH_SECTIONS:
+            pool = [i for r in extra if isinstance(r, dict) for i in r[key]]
+            known = {i["uri"] for i in found[key]}
+            close = fuzzy.rank(query, [i for i in pool if i["uri"] not in known], limit)
+            found[key] = (found[key] + close)[:limit]
+
+    return web.json_response({key: items for key, items in found.items() if items})
 
 
 async def play(request: web.Request) -> web.Response:

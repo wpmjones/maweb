@@ -109,6 +109,28 @@ async def test_play_list_of_uris(setup):
     assert mock["calls"][-1][1]["media"] == uris
 
 
+async def test_search_with_typo_finds_close_matches(setup):
+    client, mock = await setup()
+    data = await (await client.get("/api/search?q=blu%20trian")).json()
+    assert data["albums"][0]["name"] == "Blue Train"
+    assert data["tracks"][0]["name"] == "Blue Train"  # closest first
+    assert "Locomotion" not in [t["name"] for t in data["tracks"]]
+    searched = [a["search_query"] for c, a in mock["calls"] if c == "music/search"]
+    assert searched[0] == "blu trian" and len(searched) > 1
+
+
+async def test_exact_search_does_not_fan_out(setup):
+    client, mock = await setup()
+    data = await (await client.get("/api/search?q=locomotion")).json()
+    assert [t["name"] for t in data["tracks"]] == ["Locomotion"]
+    assert sum(c == "music/search" for c, _ in mock["calls"]) == 1
+
+
+async def test_search_nonsense_finds_nothing(setup):
+    client, _ = await setup()
+    assert await (await client.get("/api/search?q=zzqxv")).json() == {}
+
+
 async def test_search(setup):
     client, mock = await setup()
     data = await (await client.get("/api/search?q=coltrane")).json()
